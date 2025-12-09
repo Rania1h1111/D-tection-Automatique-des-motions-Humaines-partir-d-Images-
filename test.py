@@ -15,17 +15,17 @@ MODEL_PATH = os.path.join(MODELS_DIR, "cnn_rafce.keras")
 # Chemin du fichier Haar Cascade pour la détection de visage
 HAAR_PATH = os.path.join(BASE_DIR, "haarcascade_frontalface_default.xml")
 
-IMG_HEIGHT = 64
-IMG_WIDTH  = 64
+IMG_HEIGHT = 48
+IMG_WIDTH  = 48
 
 # Même mapping que dans ton train
 LABEL_TO_EMOTION = {
     "1": "Surprise",
     "2": "Peur",
-    "3": "Dégoût",
+    "3": "Degout",
     "4": "Joie",
     "5": "Tristesse",
-    "6": "Colère",
+    "6": "Colere",
     "7": "Neutre",
 }
 
@@ -52,15 +52,16 @@ print("Classifieur de visage chargé")
 
 def predict_emotion_from_face(face_gray):
 
-    # Redimensionner à 64x64 comme dans le train
+
+    # Redimensionner à 48x48 comme dans le train
     face_resized = cv2.resize(face_gray, (IMG_WIDTH, IMG_HEIGHT))
 
     # Normalisation [0,1]
     face_resized = face_resized.astype("float32") / 255.0
 
     # Ajouter les dimensions (batch, h, w, c)
-    face_resized = np.expand_dims(face_resized, axis=-1)   # (64,64) -> (64,64,1)
-    face_resized = np.expand_dims(face_resized, axis=0)    # -> (1,64,64,1)
+    face_resized = np.expand_dims(face_resized, axis=-1)   # (48,48) -> (48,48,1)
+    face_resized = np.expand_dims(face_resized, axis=0)    # -> (1,48,48,1)
 
     # Prédiction
     probs = model.predict(face_resized, verbose=0)[0]  # vecteur de taille 7

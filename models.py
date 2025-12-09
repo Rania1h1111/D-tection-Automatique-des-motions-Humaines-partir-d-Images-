@@ -7,7 +7,7 @@ from tensorflow.keras import layers
 def build_cnn_model(input_shape, num_classes, dropout_rate=0.5):
     """
     Modèle CNN pour la classification d'expressions faciales RAF-DB.
-    - input_shape : (H, W, C) -> par ex. (64, 64, 1) pour images en niveaux de gris
+    - input_shape : (H, W, C) -> par ex. (48, 48, 3) pour images en niveaux de gris
     - num_classes : nombre de classes (7 pour RAF-DB)
     - dropout_rate : taux de dropout dans la couche dense
     """

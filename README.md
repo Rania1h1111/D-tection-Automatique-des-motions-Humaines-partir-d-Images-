@@ -26,50 +26,22 @@ une structure de projet modulaire (models.py, train_rafce.py, test.py).
 
 Une démonstration en temps réel avec webcam est aussi fournie pour prédire l'émotion d’un utilisateur.
 
- 2. Architecture du projet
-CNN_proj/
-│
-├── data/
-│   ├── train_labels.csv
-│   ├── test_labels.csv
-│   ├── DATASET/
-│       ├── train/
-│       │   ├── 1/
-│       │   ├── 2/
-│       │   └── ...
-│       └── test/
-│           ├── 1/
-│           ├── 2/
-│           └── ...
-│
-├── models/
-│   └── cnn_rafce.keras     ← modèle sauvegardé
-│
-├── models.py               ← définition du CNN
-├── train_rafce.py          ← script d’entraînement
-├── test.py                 ← script webcam
-├── README.md               ← documentation
-└── haarcascade_frontalface_default.xml ← détecteur de visage
 
- 3. Installation
+3. Installation
  1) Installer Python 3.9+
 
-On recommande Anaconda.
 
  2) Installer les dépendances
 pip install tensorflow opencv-python numpy pandas matplotlib scikit-learn
 
  OpenCV (cv2) doit absolument être installé
 
-Si erreur :
-
-pip install opencv-python-headless
 
  4. Entraîner le modèle
 
 Lancer :
 
-python train_rafce.py
+python train.py
 
 
 Ce script :
@@ -94,20 +66,9 @@ Dense(256) + Dropout(0.5)
 
 Dense(num_classes) + Softmax
 
-Schéma simplifié :
-Entrée (64x64x1)
-│
-├─ Conv2D(32) → BatchNorm → MaxPool
-├─ Conv2D(64) → BatchNorm → MaxPool
-├─ Conv2D(128) → BatchNorm → MaxPool
-│
-├─ Flatten
-├─ Dense(256) + ReLU
-├─ Dropout(0.5)
-│
-└─ Dense(7) + Softmax
 
- 6. Tester le modèle en temps réel (webcam)
+
+6. Tester le modèle en temps réel (webcam)
 
 Lancer :
 

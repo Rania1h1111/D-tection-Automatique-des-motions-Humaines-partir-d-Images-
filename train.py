@@ -1,3 +1,4 @@
+# train.py
 import os
 import random
 import collections
@@ -6,15 +7,14 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 
-from sklearn.model_selection import KFold, ParameterGrid
-
 from tensorflow import keras
-from tensorflow.keras import layers
 from tensorflow.keras.preprocessing.image import ImageDataGenerator
 from tensorflow.keras.callbacks import EarlyStopping, ReduceLROnPlateau
 
+from models import build_cnn_model   # 🔥 IMPORTANT : modèle séparé
+
 # =====================================================
-# 1. CHEMINS ET PARAMÈTRES GLOBAUX
+# 1. CHEMINS
 # =====================================================
 
 BASE_DIR = r"C:\Users\rania\OneDrive\M1IBD\Recherche BD\CNN_proj"
@@ -25,18 +25,15 @@ TEST_CSV  = os.path.join(DATA_DIR, "test_labels.csv")
 
 MODELS_DIR = os.path.join(BASE_DIR, "models")
 os.makedirs(MODELS_DIR, exist_ok=True)
-SAVE_PATH  = os.path.join(MODELS_DIR, "cnn_rafce_best.keras")
+SAVE_PATH  = os.path.join(MODELS_DIR, "cnn_rafce.keras")
 
 IMG_HEIGHT = 48
 IMG_WIDTH  = 48
 BATCH_SIZE = 32
+EPOCHS     = 120   
 
-EPOCHS_CV    = 20   # epochs max pendant la cross-val (pour limiter le temps)
-EPOCHS_FINAL = 100   # epochs max pour le modèle final
-
-SEED = 42
-random.seed(SEED)
-np.random.seed(SEED)
+random.seed(42)
+np.random.seed(42)
 
 LABEL_TO_EMOTION = {
     "1": "Surprise",
@@ -49,201 +46,115 @@ LABEL_TO_EMOTION = {
 }
 
 # =====================================================
-# 2. MODELE CNN PARAMÉTRABLE
+# 2. SCAN DU DOSSIER DATASET ET MAPPAGE
 # =====================================================
-
-def build_cnn_model(input_shape, num_classes, dropout_rate=0.5):
-    """
-    CNN 3 blocs conv + BatchNorm + MaxPool
-    avec Dropout paramétrable.
-    """
-    model = keras.Sequential([
-        layers.Input(shape=input_shape),
-
-        # Bloc 1
-        layers.Conv2D(32, (3, 3), padding="same", activation="relu"),
-        layers.BatchNormalization(),
-        layers.MaxPooling2D((2, 2)),
-
-        # Bloc 2
-        layers.Conv2D(64, (3, 3), padding="same", activation="relu"),
-        layers.BatchNormalization(),
-        layers.MaxPooling2D((2, 2)),
-
-        # Bloc 3
-        layers.Conv2D(128, (3, 3), padding="same", activation="relu"),
-        layers.BatchNormalization(),
-        layers.MaxPooling2D((2, 2)),
-
-        layers.Flatten(),
-        layers.Dense(256, activation="relu"),
-        layers.Dropout(dropout_rate),
-        layers.Dense(num_classes, activation="softmax"),
-    ])
-    return model
-
-# =====================================================
-# 3. MAPPING NOM FICHIER -> CHEMIN COMPLET (ROBUSTE)
-# =====================================================
-
+"""
+    Cela permet :
+    - de vérifier qu’une image existe réellement,
+    - de retrouver rapidement chaque image via son nom dans le CSV.
+"""
 def build_image_mapping(root_dir):
     mapping = {}
     print("=== Construction du mapping images ===")
-    print("[DEBUG] Recherche d'images dans :", root_dir)
 
     for dirpath, dirnames, filenames in os.walk(root_dir):
         for fname in filenames:
-            lower = fname.lower()
-            if lower.endswith((".jpg", ".jpeg", ".png", ".bmp")):
+            if fname.lower().endswith((".jpg", ".jpeg", ".png", ".bmp")):
                 fullpath = os.path.join(dirpath, fname)
-                if os.path.exists(fullpath) and os.path.isfile(fullpath):
-                    mapping[fname] = fullpath
+                mapping[fname] = fullpath
+
     print(f"[DEBUG] Nombre d'images valides trouvées : {len(mapping)}")
     return mapping
 
-# =====================================================
-# 4. CHARGEMENT DES CSV + VÉRIFICATION STRICTE
-# =====================================================
 
+# =====================================================
+# 3. CHARGEMENT CSV + AJOUT DU FILEPATH
+# =====================================================
+"""
+    Charge train_labels.csv et test_labels.csv,
+    puis remplace le "filename" par son chemin absolu grâce au mapping créé plus haut.
+"""
 def load_dataframes():
     print("=== Chargement des CSV ===")
-    print("[DEBUG] TRAIN_CSV :", TRAIN_CSV)
-    print("[DEBUG] TEST_CSV  :", TEST_CSV)
-
-    if not os.path.exists(TRAIN_CSV):
-        raise FileNotFoundError(f"CSV train introuvable : {TRAIN_CSV}")
-    if not os.path.exists(TEST_CSV):
-        raise FileNotFoundError(f"CSV test introuvable : {TEST_CSV}")
 
     train_df = pd.read_csv(TRAIN_CSV, header=None, names=["filename", "label"])
-    test_df  = pd.read_csv(TEST_CSV,  header=None, names=["filename", "label"])
-
-    print(f"[DEBUG] Train : {len(train_df)} lignes dans le CSV")
-    print(f"[DEBUG] Test  : {len(test_df)} lignes dans le CSV")
+    test_df  = pd.read_csv(TEST_CSV, header=None, names=["filename", "label"])
 
     train_df["label"] = train_df["label"].astype(str)
     test_df["label"]  = test_df["label"].astype(str)
 
     mapping = build_image_mapping(DATA_DIR)
 
-    def add_filepaths(df, name):
-        filepaths = []
-        missing = []
-        for fname in df["filename"]:
-            fname_str = str(fname)
-            path = mapping.get(fname_str)
-            if path is None or (not os.path.exists(path)):
-                missing.append(fname_str)
-                filepaths.append(None)
-            else:
-                filepaths.append(path)
-        df["filepath"] = filepaths
+    def add_paths(df, name):
+        df["filepath"] = df["filename"].map(mapping)
 
-        print(f"\n[DEBUG] {name.upper()} :")
-        print(f"  - Lignes CSV        : {len(df)}")
-        print(f"  - Fichiers trouvés  : {len(df) - len(missing)}")
-        print(f"  - Fichiers manquants: {len(missing)}")
-        if missing:
-            print(f"  - Exemples manquants: {missing[:5]}")
+        missing = df["filepath"].isna().sum()
+        print(f"[DEBUG] {name} : {missing} introuvables")
 
-        df_valid = df[df["filepath"].notna()].reset_index(drop=True)
-        return df_valid
+        df = df[df["filepath"].notna()].reset_index(drop=True)
+        return df
 
-    train_df = add_filepaths(train_df, "train")
-    test_df  = add_filepaths(test_df, "test")
-
-    if len(train_df) == 0:
-        raise ValueError("Aucune image valide trouvée pour le train.")
-    if len(test_df) == 0:
-        raise ValueError("Aucune image valide trouvée pour le test.")
+    train_df = add_paths(train_df, "train")
+    test_df  = add_paths(test_df, "test")
 
     return train_df, test_df
 
+
 # =====================================================
-# 5. OVERSAMPLING
+# 4. OVERSAMPLING
 # =====================================================
 
-def oversample_train_df(train_df, min_count=None):
+
+def oversample_train_df(train_df):
+    """
+    Objectif : éviter que le modèle apprenne surtout les classes majoritaires.
+    
+    Technique :
+    - Repérer combien d’images possède la classe majoritaire
+    - Dupliquer les classes minoritaires jusqu'à atteindre ce niveau
+    """
+
     counts = train_df["label"].value_counts()
-    print("\n=== OVERSAMPLING ===")
-    print("[DEBUG] Avant oversampling :")
-    for label, count in sorted(counts.items()):
-        emo = LABEL_TO_EMOTION.get(label, "Inconnu")
-        print(f"  {emo:12s} (#{label}) : {count:5d}")
-
-    if min_count is None:
-        min_count = counts.max()
+    max_count = counts.max()
 
     dfs = []
+
     for label, count in counts.items():
+
         df_label = train_df[train_df["label"] == label]
-        if count >= min_count:
-            dfs.append(df_label)
-        else:
-            n_repeat = int(np.ceil(min_count / count))
-            df_rep = pd.concat([df_label] * n_repeat, ignore_index=True)
-            dfs.append(df_rep)
 
-    new_train_df = pd.concat(dfs, ignore_index=True)
-    new_train_df = new_train_df.sample(frac=1.0, random_state=SEED).reset_index(drop=True)
+        # Nombre de fois à répéter la classe minoritaire
+        repeat = int(np.ceil(max_count / count))
 
-    counts_after = new_train_df["label"].value_counts()
-    print("\n[DEBUG] Après oversampling :")
-    for label, count in sorted(counts_after.items()):
-        emo = LABEL_TO_EMOTION.get(label, "Inconnu")
-        print(f"  {emo:12s} (#{label}) : {count:5d}")
+        # Duplication des données
+        dfs.append(pd.concat([df_label] * repeat, ignore_index=True))
 
-    return new_train_df
+    # On concatène toutes les classes rééquilibrées
+    out = pd.concat(dfs, ignore_index=True)
+
+    # Mélange aléatoire
+    out = out.sample(frac=1.0, random_state=42).reset_index(drop=True)
+
+    return out
+
 
 # =====================================================
-# 6. GÉNÉRATEURS POUR K-FOLD (PAS DE validation_split)
+# 5. CRÉATION DES GÉNÉRATEURS KERAS + DATA AUGMENTATION
 # =====================================================
 
-def make_generators_for_fold(train_df, val_df):
-    train_datagen = ImageDataGenerator(
-        rescale=1.0 / 255.0,
-        rotation_range=10,
-        width_shift_range=0.1,
-        height_shift_range=0.1,
-        zoom_range=0.1,
-        horizontal_flip=True,
-    )
-    val_datagen = ImageDataGenerator(rescale=1.0 / 255.0)
+def create_generators(train_df, test_df):
+    """
+    Génère les images directement depuis les chemins.
+    Application de la Data Augmentation pour rendre le modèle plus robuste :
+    - rotations légères
+    - décalages horizontaux/verticaux
+    - zoom
+    - retournement horizontal
+    """
 
-    train_gen = train_datagen.flow_from_dataframe(
-        dataframe=train_df,
-        x_col="filepath",
-        y_col="label",
-        target_size=(IMG_HEIGHT, IMG_WIDTH),
-        color_mode="grayscale",
-        class_mode="categorical",
-        batch_size=BATCH_SIZE,
-        shuffle=True,
-        seed=SEED,
-    )
-
-    val_gen = val_datagen.flow_from_dataframe(
-        dataframe=val_df,
-        x_col="filepath",
-        y_col="label",
-        target_size=(IMG_HEIGHT, IMG_WIDTH),
-        color_mode="grayscale",
-        class_mode="categorical",
-        batch_size=BATCH_SIZE,
-        shuffle=False,
-        seed=SEED,
-    )
-
-    return train_gen, val_gen
-
-# =====================================================
-# 7. GÉNÉRATEURS FINAUX (AVEC validation_split)
-# =====================================================
-
-def create_final_generators(train_df, test_df):
     datagen = ImageDataGenerator(
-        rescale=1.0 / 255.0,
-        validation_split=0.1,
+        rescale=1/255.0,          # Normalisation des pixels [0-255] → [0-1]
+        validation_split=0.1,     # 10% des images pour validation
         rotation_range=10,
         width_shift_range=0.1,
         height_shift_range=0.1,
@@ -251,242 +162,139 @@ def create_final_generators(train_df, test_df):
         horizontal_flip=True,
     )
 
+    # Générateur d’entraînement
     train_gen = datagen.flow_from_dataframe(
-        dataframe=train_df,
+        train_df,
         x_col="filepath",
         y_col="label",
         target_size=(IMG_HEIGHT, IMG_WIDTH),
-        color_mode="grayscale",
-        class_mode="categorical",
+        color_mode="rgb",         # Images couleurs
+        class_mode="categorical", # One-hot encoding
         batch_size=BATCH_SIZE,
-        shuffle=True,
         subset="training",
-        seed=SEED,
+        shuffle=True
     )
 
+    # Générateur de validation
     val_gen = datagen.flow_from_dataframe(
-        dataframe=train_df,
+        train_df,
         x_col="filepath",
         y_col="label",
         target_size=(IMG_HEIGHT, IMG_WIDTH),
-        color_mode="grayscale",
+        color_mode="rgb",
         class_mode="categorical",
         batch_size=BATCH_SIZE,
-        shuffle=False,
         subset="validation",
-        seed=SEED,
+        shuffle=False
     )
 
-    test_datagen = ImageDataGenerator(rescale=1.0 / 255.0)
+    # Générateur de test (aucune augmentation)
+    test_datagen = ImageDataGenerator(rescale=1/255.0)
     test_gen = test_datagen.flow_from_dataframe(
-        dataframe=test_df,
+        test_df,
         x_col="filepath",
         y_col="label",
         target_size=(IMG_HEIGHT, IMG_WIDTH),
-        color_mode="grayscale",
+        color_mode="rgb",
         class_mode="categorical",
         batch_size=BATCH_SIZE,
-        shuffle=False,
+        shuffle=False
     )
 
     return train_gen, val_gen, test_gen
 
-# =====================================================
-# 8. GRIDSEARCH 5-FOLD
-# =====================================================
-
-def gridsearch_5fold(train_df, num_classes):
-    """
-    GridSearch "maison" sur 5 folds avec quelques hyperparams :
-    - learning_rate
-    - dropout_rate
-    - label_smoothing
-    """
-    param_grid = {
-        "learning_rate":   [1e-3, 5e-4],
-        "dropout_rate":    [0.5, 0.6],
-        "label_smoothing": [0.0, 0.1],
-    }
-
-    kf = KFold(n_splits=5, shuffle=True, random_state=SEED)
-
-    best_score = -np.inf
-    best_params = None
-
-    for params in ParameterGrid(param_grid):
-
-        fold_accuracies = []
-
-        for fold, (train_idx, val_idx) in enumerate(kf.split(train_df), start=1):
-            print(f"\n--- Fold {fold}/5 ---")
-            df_train_fold = train_df.iloc[train_idx].reset_index(drop=True)
-            df_val_fold   = train_df.iloc[val_idx].reset_index(drop=True)
-
-            train_gen, val_gen = make_generators_for_fold(df_train_fold, df_val_fold)
-            model = build_cnn_model(
-                input_shape=(IMG_HEIGHT, IMG_WIDTH, 1),
-                num_classes=num_classes,
-                dropout_rate=params["dropout_rate"],
-            )
-
-            loss_fn = keras.losses.CategoricalCrossentropy(
-                label_smoothing=params["label_smoothing"]
-            )
-
-            model.compile(
-                optimizer=keras.optimizers.Adam(params["learning_rate"]),
-                loss=loss_fn,
-                metrics=["accuracy"],
-            )
-
-            early = EarlyStopping(
-                monitor="val_loss",
-                patience=3,
-                restore_best_weights=True,
-            )
-
-            model.fit(
-                train_gen,
-                epochs=EPOCHS_CV,
-                validation_data=val_gen,
-                callbacks=[early],
-                verbose=1,
-            )
-
-            val_loss, val_acc = model.evaluate(val_gen, verbose=0)
-            print(f"[Fold {fold}] val_accuracy = {val_acc:.4f}")
-            fold_accuracies.append(val_acc)
-
-        mean_acc = float(np.mean(fold_accuracies))
-        print("\n>>> Moyenne 5-fold accuracy :", mean_acc)
-
-        if mean_acc > best_score:
-            best_score = mean_acc
-            best_params = params
-
-    print("\n========================")
-    print("Meilleurs hyperparamètres : ", best_params)
-    print("Score moyen (5 folds)    : ", best_score)
-    print("========================\n")
-
-    return best_params
 
 # =====================================================
-# 9. COURBES + EXEMPLES
+# 6. COURBES
 # =====================================================
 
-def plot_history(history, title_prefix=""):
-    plt.figure(figsize=(10, 4))
+def plot_history(history):
+    plt.figure(figsize=(12,5))
 
-    plt.subplot(1, 2, 1)
+    plt.subplot(1,2,1)
     plt.plot(history.history["loss"], label="train")
     plt.plot(history.history["val_loss"], label="val")
-    plt.title(f"{title_prefix} Loss")
-    plt.xlabel("Epoch")
-    plt.ylabel("Loss")
     plt.legend()
+    plt.title("Loss")
 
-    plt.subplot(1, 2, 2)
+    plt.subplot(1,2,2)
     plt.plot(history.history["accuracy"], label="train")
     plt.plot(history.history["val_accuracy"], label="val")
-    plt.title(f"{title_prefix} Accuracy")
-    plt.xlabel("Epoch")
-    plt.ylabel("Accuracy")
     plt.legend()
+    plt.title("Accuracy")
 
-    plt.tight_layout()
     plt.show()
 
-# (tu peux réutiliser ton show_examples actuel si tu veux)
 
 # =====================================================
-# 10. MAIN
+# 7. MAIN TRAINING
 # =====================================================
 
 def main():
-    # 1) Charger dataframes
+    # Étape 1 : Charger les CSV et vérifier les images
     train_df, test_df = load_dataframes()
 
-    # 2) Oversampling
+    # Étape 2 : Oversampling pour équilibrer les classes
     train_df = oversample_train_df(train_df)
 
-    # 3) Nombre de classes
-    num_classes = len(sorted(train_df["label"].unique()))
-    print(f"\nNombre de classes : {num_classes}")
+    # Étape 3 : Création des générateurs
+    train_gen, val_gen, test_gen = create_generators(train_df, test_df)
 
-    # 4) GridSearch 5-fold
-    best_params = gridsearch_5fold(train_df, num_classes)
+    # Nombre de classes (7)
+    num_classes = len(train_gen.class_indices)
 
-    # 5) Générateurs finaux (avec val_split=0.1)
-    train_gen, val_gen, test_gen = create_final_generators(train_df, test_df)
-
-    # 6) class_weight
-    counter = collections.Counter(train_gen.classes)
-    total = sum(counter.values())
-    nb_classes = len(counter)
-
+    # Étape 4 : Calcul des weights pour compenser le déséquilibre
     class_weight = {
-        cls_idx: total / (nb_classes * count)
-        for cls_idx, count in counter.items()
+        cls: len(train_gen.classes) / (num_classes * count)
+        for cls, count in collections.Counter(train_gen.classes).items()
     }
 
-    print("\nClass weights :")
-    idx_to_class = {v: k for k, v in train_gen.class_indices.items()}
-    for cls_idx, weight in sorted(class_weight.items()):
-        emo = LABEL_TO_EMOTION[idx_to_class[cls_idx]]
-        print(f"  {emo:12s} : {weight:.3f}")
-
-    # 7) Modèle final
+    # Étape 5 : Construction du modèle CNN
     model = build_cnn_model(
-        input_shape=(IMG_HEIGHT, IMG_WIDTH, 1),
+        input_shape=(IMG_HEIGHT, IMG_WIDTH, 3),  
         num_classes=num_classes,
-        dropout_rate=best_params["dropout_rate"],
     )
 
-    loss_fn = keras.losses.CategoricalCrossentropy(
-        label_smoothing=best_params["label_smoothing"]
-    )
-
+    # Compilation du modèle
     model.compile(
-        optimizer=keras.optimizers.Adam(best_params["learning_rate"]),
-        loss=loss_fn,
-        metrics=["accuracy"],
+        optimizer=keras.optimizers.Adam(1e-3),
+        loss=keras.losses.CategoricalCrossentropy(label_smoothing=0.1),
+        metrics=["accuracy"]
     )
 
-    model.summary()
-
-    early_stopping = EarlyStopping(
+    # Callbacks :
+    early = EarlyStopping(
         monitor="val_loss",
-        patience=8,
-        restore_best_weights=True,
+        patience=10,
+        restore_best_weights=True
     )
-
+    
+    #diminue automatiquement le learning rate quand la validation stagne.
     reduce_lr = ReduceLROnPlateau(
         monitor="val_loss",
-        factor=0.5,
-        patience=8,
-        min_lr=1e-6,
-        verbose=1,
+        patience=4,
+        factor=0.5
     )
 
-    print("=== Entraînement final avec les meilleurs hyperparamètres ===")
+    # Étape 6 : Entraînement
     history = model.fit(
         train_gen,
-        epochs=EPOCHS_FINAL,
         validation_data=val_gen,
-        callbacks=[early_stopping, reduce_lr],
-        verbose=1,
-        class_weight=class_weight,
+        epochs=EPOCHS,
+        callbacks=[early, reduce_lr],
+        class_weight=class_weight
     )
 
-    plot_history(history, title_prefix="CNN RAF-CE (final)")
+    # Affichage des courbes
+    plot_history(history)
 
-    print("=== Évaluation sur le test ===")
-    test_loss, test_acc = model.evaluate(test_gen, verbose=0)
-    print(f"[TEST] accuracy = {test_acc:.4f}  |  loss = {test_loss:.4f}")
+    # Étape 7 : Évaluation finale
+    test_loss, test_acc = model.evaluate(test_gen)
+    print(f"Test accuracy = {test_acc:.4f}")
 
+    # Étape 8 : Sauvegarde du modèle
     model.save(SAVE_PATH)
-    print(f"Modèle sauvegardé dans {SAVE_PATH}")
+    print("Modèle sauvegardé :", SAVE_PATH)
 
 
 if __name__ == "__main__":
